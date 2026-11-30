@@ -50,9 +50,20 @@ def api_prod_plan_list(
     don_vi: Optional[str] = Query(None),
     bo_phan: Optional[str] = Query(None),
     only_active: bool = Query(False),
+    picker: bool = Query(False),
+    report_date: Optional[str] = Query(None),
 ):
-    """List production plans within the account scope."""
+    """List production plans within the account scope.
+
+    `picker=true` (danh sách chọn kế hoạch của trang nhập liệu QC): kế hoạch chuyền bệt chỉ hiện khi
+    ngày rải chuyền <= ngày báo cáo và (rải chuyền hoặc có sản lượng Sheet) trong FLAT_PLAN_PICKER_DAYS
+    ngày gần nhất. Kế hoạch không bị tắt — chỉ ẩn khỏi danh sách chọn.
+    """
     don_vi, user = core.resolve_qc_don_vi_scope(request, don_vi)
+    try:
+        picker_day = date.fromisoformat(report_date) if report_date else date.today()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="report_date phải dạng YYYY-MM-DD")
 
     with core.get_db_connection() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -67,6 +78,17 @@ def api_prod_plan_list(
             if don_vi:
                 clauses.append("don_vi = %s")
                 params.append(don_vi)
+            if picker:
+                clauses.append("""(source_system IS DISTINCT FROM %s OR (
+                    (ngay_rc IS NULL OR ngay_rc <= %s) AND (
+                        ngay_rc >= %s::date - %s
+                        OR EXISTS (SELECT 1 FROM public.qc_flat_output o
+                                   WHERE o.don_vi = prod_plan.don_vi
+                                     AND o.source_record_id = prod_plan.source_record_id
+                                     AND o.report_date BETWEEN %s::date - %s AND %s))))""")
+                lookback = core.FLAT_PLAN_PICKER_DAYS
+                params.extend([core.FLAT_LINE_SOURCE_SYSTEM, picker_day, picker_day, lookback,
+                               picker_day, lookback, picker_day])
 
             bo_phan_clause = ""
             bo_phan_params: list = []

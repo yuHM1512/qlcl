@@ -22,6 +22,7 @@ async function onReportDateChange(value, opts = {}) {
     updateDateWarning();
     const seq = bumpCtx();
     resetEntryState();
+    loadPlans();  // danh sách kế hoạch phụ thuộc ngày báo cáo (ẩn chuyền bệt tương lai/cũ)
     try {
         await loadMasterMaLoiOptions();
         if (selectedLoaiHangId) {

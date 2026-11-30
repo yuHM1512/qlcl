@@ -291,8 +291,16 @@ async function adjustOutputStatus(status) {
  function renderBucketBlock(b, opts = {}) {
      const items = b.items || [];
      const has = items.length > 0;
-     const meta = `
-        <span class="pos-stat-chip">Kiểm ${b.output_total || 0}</span>
+     // Kiểm theo mốc: chuyền treo = MES, chuyền bệt = Sheet 2h (+ lỗi chưa sửa). Chưa có số → chờ.
+     const src = opts.source || 'qc';
+     const srcTitle = src === 'sheet' ? 'Kiểm = sản lượng Sheet của mốc + lỗi chưa sửa'
+         : src === 'mes' ? 'Kiểm = sản lượng MES của mốc + lỗi chưa sửa' : 'Kiểm = số QC bấm';
+     const pendingText = src === 'sheet' ? 'Chờ số mốc' : 'Chưa có số MES';
+     const meta = b.output_pending ? `
+        <span class="pos-stat-chip pending" title="${esc(opts.note || srcTitle)}">${pendingText}</span>
+        <span class="pos-stat-chip">Lỗi ${b.defect_total || 0}</span>
+     ` : `
+        <span class="pos-stat-chip" title="${esc(srcTitle)}">Kiểm ${b.output_total || 0}</span>
         <span class="pos-stat-chip">Lỗi ${b.defect_total || 0}</span>
         <span class="pos-stat-chip">TL ${Number(b.defect_rate || 0).toFixed(2)}%</span>
      `;
@@ -347,6 +355,7 @@ async function adjustOutputStatus(status) {
      const currentIdx = currentLabel ? buckets.findIndex(x => x.time_bucket === currentLabel) : -1;
      const focusIdx = currentIdx >= 0 ? currentIdx : 0;
      const currentBucket = buckets[focusIdx];
+     const blockOpts = { source: data.output_source, note: data.output_note };
      const otherBuckets = buckets.filter((_, i) => i !== focusIdx);
 
      const toggleId = `posOtherBuckets`;
@@ -360,14 +369,14 @@ async function adjustOutputStatus(status) {
          </div>
          <div id="${toggleId}" class="d-none mt-2">
              <div class="d-flex flex-column gap-2">
-                 ${otherBuckets.map(b => renderBucketBlock(b)).join('')}
+                 ${otherBuckets.map(b => renderBucketBlock(b, blockOpts)).join('')}
              </div>
          </div>
      ` : '';
 
      wrap.innerHTML = `
          <div class="d-flex flex-column gap-2">
-             ${renderBucketBlock(currentBucket)}
+             ${renderBucketBlock(currentBucket, blockOpts)}
              ${otherHtml}
          </div>
      `;

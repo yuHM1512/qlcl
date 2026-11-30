@@ -25,6 +25,8 @@ async function loadPlans(options = {}) {
             params.append('bo_phan', userBoPhan);
         }
         params.append('only_active', 'true');
+        params.append('picker', 'true');
+        params.append('report_date', reportDateStr);
         const res = await fetch(`/api/prod-plan?${params.toString()}`);
         const data = await res.json();
         availablePlans = data.rows || [];

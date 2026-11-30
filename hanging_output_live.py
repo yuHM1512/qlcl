@@ -55,9 +55,23 @@ def _fetch(base_url: str, mono: str, day: str) -> Dict[str, Any]:
     except ValueError as exc:
         raise LiveOutputError("app chuyền treo trả dữ liệu không phải JSON") from exc
     try:
-        return {"qty": int(data["qty"])}
+        qty = int(data["qty"])
     except (KeyError, TypeError, ValueError) as exc:
         raise LiveOutputError("app chuyền treo trả thiếu qty") from exc
+    return {"qty": qty, "slots": _parse_slots(data.get("slots"))}
+
+
+def _parse_slots(raw) -> Optional[list]:
+    """5 số sản lượng theo mốc (slot 1..5); app chuyền treo bản cũ không gửi → None."""
+    if not isinstance(raw, list):
+        return None
+    try:
+        by_slot = {int(s["slot"]): int(s["qty"]) for s in raw}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if sorted(by_slot) != [1, 2, 3, 4, 5]:
+        return None
+    return [by_slot[i] for i in range(1, 6)]
 
 
 def get_live_output(don_vi: str, mono: str, day: str, *, force: bool = False) -> Optional[Dict[str, Any]]:

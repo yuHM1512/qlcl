@@ -49,13 +49,13 @@ def get_output(cur, plan, day):
     summary = cur.fetchone()
     defects = int(summary['defects'])
     # Sản phẩm lỗi đã sửa xong đã quay lại sản lượng "đạt" sync → trừ khỏi mẫu số, tránh đếm trùng.
-    cur.execute("""SELECT COUNT(*) FROM (
+    cur.execute("""SELECT COUNT(*) AS n FROM (
         SELECT d.error_log_sp_id, d.sp_index
         FROM public.qc_defect d JOIN public.qc_error_log_sp sp ON sp.id=d.error_log_sp_id
         WHERE sp.plan_id=%s AND sp.date=%s AND BTRIM(sp.station)='QC kiểm thành phẩm' AND d.sp_index IS NOT NULL
         GROUP BY d.error_log_sp_id, d.sp_index HAVING BOOL_AND(COALESCE(d.rework_done,FALSE))
     ) t""", (plan['id'],day))
-    reworked = int(cur.fetchone()[0] or 0)
+    reworked = int(cur.fetchone()['n'] or 0)  # cur là RealDictCursor
     unreworked = max(0, defects - reworked)
     qty = float(row['qty']) if row and row['qty'] is not None else None
     inspected = qty + unreworked if qty is not None else None

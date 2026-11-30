@@ -365,6 +365,10 @@ body { background: var(--bg); font-family: 'Roboto', 'Inter', system-ui, sans-se
     font-size: 0.72rem;
     font-weight: 700;
 }
+.pos-stat-chip.pending {
+    background: #fff7ed;
+    color: #b45309;
+}
 .pos-table th {
     font-size: 0.7rem;
     letter-spacing: 0.06em;

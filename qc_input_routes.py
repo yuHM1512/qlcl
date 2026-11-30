@@ -655,6 +655,55 @@ def api_qc_output_sp_get(
             }
 
 
+def _source_slot_output(plan_id: int, date_str: str) -> Optional[Dict[str, Any]]:
+    """Sản lượng ĐẠT theo 5 mốc từ nguồn ngoài, dùng làm mẫu số "Kiểm" của thống kê theo mốc.
+
+    - Chuyền bệt: Sheet 2h (qc_flat_output.slots); mốc chưa báo số → None (chờ số).
+    - Chuyền treo: MES real-time qua app chuyền treo XN (cache chung với ô sản lượng);
+      không lấy được → cả 5 mốc None.
+    - Kế hoạch khác: None (giữ cách đếm theo số QC bấm).
+    """
+    with core.get_db_connection() as conn:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT don_vi, mono, source_system, source_record_id FROM public.prod_plan WHERE id = %s",
+                (plan_id,),
+            )
+            plan = cur.fetchone()
+            if not plan:
+                return None
+            if plan.get("source_system") == core.FLAT_LINE_SOURCE_SYSTEM:
+                cur.execute(
+                    "SELECT slots FROM public.qc_flat_output WHERE don_vi = %s AND source_record_id = %s AND report_date = %s",
+                    (plan["don_vi"], plan["source_record_id"], date_str),
+                )
+                row = cur.fetchone()
+                by_slot = {}
+                for s in (row or {}).get("slots") or []:
+                    try:
+                        by_slot[int(s.get("slot"))] = s.get("qty")
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+                passed = [None if by_slot.get(i) is None else float(by_slot[i]) for i in range(1, 6)]
+                return {"source": "sheet", "passed": passed, "note": None}
+    if plan.get("source_system") != core.HL_SOURCE_SYSTEM:
+        return None
+    import hanging_output_live
+    note = None
+    passed: List[Optional[float]] = [None] * 5
+    try:
+        live = hanging_output_live.get_live_output(plan["don_vi"], (plan.get("mono") or "").strip(), date_str)
+        if live is None:
+            note = "Đơn vị chưa cấu hình kéo số MES"
+        elif live.get("slots") is None:
+            note = "App chuyền treo chưa hỗ trợ số theo mốc"
+        else:
+            passed = [float(v) for v in live["slots"]]
+    except hanging_output_live.LiveOutputError:
+        note = "Không lấy được số MES theo mốc"
+    return {"source": "mes", "passed": passed, "note": note}
+
+
 @router.get("/api/qc/input/pos-summary", dependencies=[Depends(core.require_plan_reader)])
 def api_qc_input_pos_summary(
     plan_id: int = Query(...),
@@ -686,6 +735,13 @@ def api_qc_input_pos_summary(
         return " - ".join(parts) if parts else "--"
 
     bucket_order = ["7H30 - 9H30", "9H30 - 11H30", "12H30 - 14H30", "14H30 - 16H30", "Sau 16H30"]
+    try:
+        date.fromisoformat(date_str)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="date phải dạng YYYY-MM-DD")
+    # Gọi nguồn ngoài (MES) trước khi mở kết nối DB chính, không giữ connection khi chờ mạng.
+    source = _source_slot_output(plan_id, date_str)
+    reworked_by_bucket: Dict[str, int] = {}
 
     with core.get_db_connection() as conn:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -709,6 +765,32 @@ def api_qc_input_pos_summary(
             output_rows = cur.fetchall()
             output_by_bucket = {r["time_bucket"]: int(r.get("output_total") or 0) for r in output_rows}
             failed_by_bucket = {r["time_bucket"]: int(r.get("defect_total") or 0) for r in output_rows}
+
+            if source:
+                # SP lỗi đã sửa xong quay lại sản lượng đạt của nguồn → không cộng thêm vào "Kiểm"
+                # (giống ô tổng trên cùng). Gán về mốc phát sinh lỗi.
+                rw_params: List = [plan_id, date_str]
+                rw_station = ""
+                if station:
+                    rw_station = " AND COALESCE(sp.station, '') = COALESCE(%s, '')"
+                    rw_params.append(station)
+                cur.execute(
+                    f"""
+                    SELECT {_bucket_case("timezone('Asia/Bangkok', t.created_at)::time")} AS time_bucket,
+                           COUNT(*) AS n
+                    FROM (
+                        SELECT d.error_log_sp_id, d.sp_index, MIN(d.created_at) AS created_at
+                        FROM public.qc_defect d
+                        JOIN public.qc_error_log_sp sp ON sp.id = d.error_log_sp_id
+                        WHERE sp.plan_id = %s AND sp.date = %s{rw_station} AND d.sp_index IS NOT NULL
+                        GROUP BY d.error_log_sp_id, d.sp_index
+                        HAVING BOOL_AND(COALESCE(d.rework_done, FALSE))
+                    ) t
+                    GROUP BY time_bucket
+                    """,
+                    tuple(rw_params),
+                )
+                reworked_by_bucket = {r["time_bucket"]: int(r["n"] or 0) for r in cur.fetchall()}
 
             sp_params: List = [plan_id, date_str]
             sp_where = ["sp.plan_id = %s", "sp.date = %s"]
@@ -811,8 +893,23 @@ def api_qc_input_pos_summary(
                 for r in cur.fetchall()
             }
 
+    # "Kiểm" của mốc: kế hoạch có nguồn sản lượng → đạt (MES/Sheet) + lỗi chưa sửa trong mốc;
+    # None = nguồn chưa có số cho mốc này (Sheet chưa báo, MES không kết nối được).
+    # Kế hoạch không có nguồn → số QC tự bấm như cũ.
+    inspected_by_bucket: Dict[str, Optional[int]] = {}
+    for idx, b in enumerate(bucket_order):
+        if not source:
+            inspected_by_bucket[b] = int(output_by_bucket.get(b) or 0)
+            continue
+        passed = source["passed"][idx]
+        if passed is None:
+            inspected_by_bucket[b] = None
+            continue
+        unreworked = max(0, int(failed_by_bucket.get(b) or 0) - int(reworked_by_bucket.get(b) or 0))
+        inspected_by_bucket[b] = max(0, int(round(passed))) + unreworked
+
     bucket_map: Dict[str, List[Dict]] = {b: [] for b in bucket_order}
-    loai_order = {"Lỗi đại trà": 0, "Lỗi nghiêm trọng": 1, "Lỗi nguy cơ hàng loạt": 2}
+    loai_order ={"Lỗi đại trà": 0, "Lỗi nghiêm trọng": 1, "Lỗi nguy cơ hàng loạt": 2}
 
     for r in serious_rows:
         bucket = r.get("time_bucket")
@@ -851,8 +948,8 @@ def api_qc_input_pos_summary(
         qty = int(r.get("qty") or 0)
         if qty <= 0:
             continue
-        output_total = int(output_by_bucket.get(bucket) or 0)
-        if output_total <= 0:
+        output_total = inspected_by_bucket.get(bucket)
+        if not output_total or output_total <= 0:  # chưa có số kiểm của mốc → chưa xét đại trà
             continue
         if (qty / output_total) < 0.15:
             continue
@@ -883,18 +980,24 @@ def api_qc_input_pos_summary(
                 False,
             )
         items.sort(key=lambda x: (loai_order.get(x.get("loai_loi") or "", 99), -int(x.get("qty") or 0), str(x.get("vi_tri") or "")))
-        output_total = int(output_by_bucket.get(b) or 0)
+        output_total = inspected_by_bucket.get(b)
         defect_total = int(failed_by_bucket.get(b) or 0)
-        defect_rate = round((defect_total / output_total) * 100, 2) if output_total > 0 else 0.0
+        if output_total is None:
+            defect_rate = None
+        else:
+            defect_rate = round((defect_total / output_total) * 100, 2) if output_total > 0 else 0.0
         buckets.append({
             "time_bucket": b,
             "output_total": output_total,
             "defect_total": defect_total,
             "defect_rate": defect_rate,
+            "output_pending": output_total is None,
             "items": items,
         })
 
-    return {"status": "ok", "plan_id": plan_id, "date": date_str, "station": station or "", "buckets": buckets}
+    return {"status": "ok", "plan_id": plan_id, "date": date_str, "station": station or "", "buckets": buckets,
+            "output_source": source["source"] if source else "qc",
+            "output_note": source["note"] if source else None}
 
 
 @router.get("/api/qc/input/quick-defect-combos", dependencies=[Depends(core.require_plan_reader)])

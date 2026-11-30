@@ -128,6 +128,9 @@ try:
     )
 except ValueError:
     FLAT_LINE_AUTO_SYNC_INTERVAL_MINUTES = 60
+# Danh sách chọn kế hoạch của QC: ẩn kế hoạch chuyền bệt không rải chuyền / không có sản lượng
+# trong ngần này ngày (Sheet Rải chuyền giữ cả nhu cầu cũ).
+FLAT_PLAN_PICKER_DAYS = max(1, int(os.getenv("FLAT_PLAN_PICKER_DAYS", "7") or 7))
 FLAT_LINE_SOURCES = {
     "XN1-V1": {
         "spreadsheet_id": os.getenv("FLAT_LINE_XN1_SPREADSHEET_ID", "").strip()
