@@ -8,7 +8,7 @@ import psycopg2
 import psycopg2.extras
 import psycopg2.pool
 import re
-from datetime import date
+from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import Any, List, Optional
 
@@ -42,6 +42,20 @@ def normalize_prod_plan_bo_phan_list(raw: Any) -> List[str]:
             seen.add(s)
             out.append(s)
     return out
+
+
+def flat_plan_picker_visible(ngay_rc, last_output, day) -> bool:
+    """Kế hoạch chuyền bệt hiện trong danh sách chọn của QC vào ngày `day`.
+
+    Ẩn khi ngày rải chuyền ở sau `day`, hoặc đã quá FLAT_PLAN_PICKER_DAYS ngày kể từ rải chuyền
+    mà không có sản lượng Sheet nào trong FLAT_PLAN_PICKER_DAYS ngày gần nhất. Giữ đúng điều kiện
+    SQL của `picker=true` trong api_prod_plan_list.
+    """
+    if ngay_rc is not None and ngay_rc > day:
+        return False
+    since = day - timedelta(days=core.FLAT_PLAN_PICKER_DAYS)
+    return bool((ngay_rc is not None and ngay_rc >= since)
+                or (last_output is not None and since <= last_output <= day))
 
 
 @router.get("/api/prod-plan")
@@ -144,16 +158,28 @@ def api_prod_plan_list(
                        khach_hang, ma_hang,
                        loai_hang, ngay_rc, san_luong, mau, size, po_info, mono,
                        source_system, source_record_id, source_status, COALESCE(is_active, TRUE) AS is_active, is_finished, last_synced_at,
-                       created_at, updated_at
+                       created_at, updated_at,
+                       CASE WHEN source_system = %s THEN (
+                           SELECT MAX(o.report_date) FROM public.qc_flat_output o
+                           WHERE o.don_vi = prod_plan.don_vi AND o.source_record_id = prod_plan.source_record_id
+                             AND o.report_date <= %s)
+                       END AS flat_last_output
                 FROM public.prod_plan
                 {where}
                 ORDER BY ngay_rc DESC NULLS LAST, id DESC
                 """,
-                params
+                [core.FLAT_LINE_SOURCE_SYSTEM, picker_day] + params
             )
             rows = cur.fetchall()
             # Serialize dates
             for r in rows:
+                # Chuyền bệt: cùng quy tắc với danh sách chọn của trang nhập liệu (picker=true);
+                # trang /qc dùng để lọc "Đang báo số" / "Không báo số" như tab Active của app chuyền treo.
+                r['flat_picker_visible'] = (
+                    flat_plan_picker_visible(r.get('ngay_rc'), r.get('flat_last_output'), picker_day)
+                    if r.get('source_system') == core.FLAT_LINE_SOURCE_SYSTEM else None)
+                if r.get('flat_last_output'):
+                    r['flat_last_output'] = str(r['flat_last_output'])
                 if r.get('don_vi') == 'XNDT':
                     from xndt_sync import normalize_teams
                     r['bo_phan'] = ', '.join(normalize_teams(r['bo_phan']))

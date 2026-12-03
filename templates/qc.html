@@ -63,6 +63,15 @@
                         <label class="block text-[11px] font-semibold text-on-surface-variant mb-2 uppercase tracking-wider">Bộ phận (có thể nhiều)</label>
                         <input type="text" id="filterBoPhan" class="input-field" placeholder="VD: 2, 5 hoặc Tổ 2; Tổ 5" onchange="loadData()">
                     </div>
+                    <div class="min-w-[220px]">
+                        <label class="block text-[11px] font-semibold text-on-surface-variant mb-2 uppercase tracking-wider">Chuyền bệt (Sheet)</label>
+                        <select id="filterFlatActivity" class="input-field" onchange="loadData()"
+                            title="Kế hoạch chuyền bệt không có số Sheet trong 7 ngày gần nhất (hoặc rải chuyền ở tương lai) bị ẩn khỏi danh sách chọn của QC">
+                            <option value="active">Đang báo số (QC thấy)</option>
+                            <option value="stale">Không báo số / chưa rải (QC không thấy)</option>
+                            <option value="all">Tất cả</option>
+                        </select>
+                    </div>
                     <button onclick="loadData()" class="h-11 px-5 rounded-xl bg-surface-low hover:bg-surface-high font-semibold text-sm text-on-surface flex items-center gap-2 transition">
                         <span class="material-symbols-outlined text-sm">sync</span> Tải lại
                     </button>
@@ -251,7 +260,14 @@
             try {
                 const res = await fetch(`/api/prod-plan?${params.toString()}`);
                 const data = await res.json();
-                const rows = data.rows || [];
+                // Chuyền bệt: lọc theo flat_picker_visible (cùng quy tắc ẩn ở trang nhập liệu QC).
+                // Kế hoạch khác (flat_picker_visible = null) luôn hiện.
+                const activity = document.getElementById('filterFlatActivity').value;
+                const allRows = data.rows || [];
+                const rows = activity === 'all' ? allRows : allRows.filter(r =>
+                    r.flat_picker_visible === null || r.flat_picker_visible === undefined
+                        ? activity === 'active'
+                        : r.flat_picker_visible === (activity === 'active'));
 
                 if (rows.length === 0) {
                     body.innerHTML = '';
@@ -272,7 +288,7 @@
                             ${formatPoInfo(r.po_info) ? `<div class="text-xs text-on-surface-variant mt-1">PO: ${formatPoInfo(r.po_info)}</div>` : ''}
                             <div class="text-xs text-on-surface-variant mt-1">Màu: ${r.mau || '-'} | Size: ${r.size || '-'}</div>
                         </td>
-                        <td class="text-sm">${fmtDate(r.ngay_rc)}</td>
+                        <td class="text-sm">${fmtDate(r.ngay_rc)}${r.flat_picker_visible != null ? `<div class="text-xs ${r.flat_picker_visible ? 'text-on-surface-variant' : 'text-[#b45309]'} mt-1" title="Ngày gần nhất có sản lượng Sheet">Số Sheet: ${r.flat_last_output ? fmtDate(r.flat_last_output) : 'chưa có'}</div>` : ''}</td>
                         <td class="text-right text-primary font-semibold text-sm tabular-nums">${r.san_luong != null ? Number(r.san_luong).toLocaleString('vi-VN') : '-'}</td>
                         <td class="text-center">
                             <input type="checkbox" ${r.is_finished ? 'checked' : ''}

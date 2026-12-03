@@ -96,6 +96,14 @@ class FlatOutputEndpointTests(unittest.TestCase):
         self.assertIn(-930003, self.picker_ids('2026-11-12'))
         # Không truyền picker → giữ nguyên hành vi cũ
         self.assertEqual(self.picker_ids('2026-11-30', picker=False) & mine, mine)
+        # Trang /qc: flat_picker_visible khớp đúng danh sách chọn của QC (cùng quy tắc)
+        for day in ('2026-11-30', '2026-12-05', '2026-11-12'):
+            r = self.client.get('/api/prod-plan', params={'don_vi': 'XNDT', 'only_active': 'true', 'report_date': day})
+            rows = {row['id']: row for row in r.json()['rows'] if row['id'] in mine}
+            self.assertEqual({i for i, row in rows.items() if row['flat_picker_visible']},
+                             self.picker_ids(day) & mine, day)
+        self.assertEqual(rows[-930003]['flat_last_output'], '2026-11-10')
+        self.assertIsNone(rows[-930005]['flat_last_output'])
 
     def test_picker_bad_date_rejected(self):
         r = self.client.get('/api/prod-plan', params={'picker': 'true', 'report_date': '30/11/2026'})
