@@ -1076,6 +1076,29 @@ body { background: var(--bg); font-family: 'Roboto', 'Inter', system-ui, sans-se
     border-radius: 8px; padding: 8px 12px; min-height: 40px;
     font-weight: 800; white-space: nowrap;
 }
+/* Hỏi lỗi lặp lại 3 chiếc liên tiếp (repeat-check.js) */
+.repeat-modal-overlay {
+    position: fixed; inset: 0; z-index: 1300; background: rgba(15,23,42,0.55);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.repeat-modal {
+    background: #fff; border-radius: 16px; padding: 18px; width: 100%; max-width: 420px;
+    box-shadow: 0 20px 40px rgba(15,23,42,0.3);
+}
+.repeat-modal-title { font-weight: 800; font-size: 1.1rem; color: #b45309; margin-bottom: 8px; }
+.repeat-modal-combo {
+    background: #fef3c7; border: 1.5px solid #f59e0b; color: #78350f; border-radius: 10px;
+    padding: 8px 10px; font-weight: 700; margin-bottom: 10px;
+}
+.repeat-modal-combo > div { display: flex; gap: 8px; padding: 2px 0; }
+.repeat-modal-combo span { min-width: 64px; font-weight: 600; color: #92400e; }
+.repeat-modal-combo b { flex: 1; }
+.repeat-modal-text { font-size: 0.95rem; margin-bottom: 14px; }
+.repeat-modal-actions { display: flex; gap: 10px; }
+.repeat-modal-actions .btn { flex: 1; min-height: 52px; font-weight: 800; font-size: 1.05rem; }
+.repeat-badge { margin-top: 8px; border-radius: 8px; padding: 6px 10px; font-size: 0.85rem; font-weight: 700; }
+.repeat-badge.yes { background: #fee2e2; color: #b91c1c; }
+.repeat-badge.no { background: #f1f5f9; color: #475569; }
 /* Trường thiếu khi validate */
 .field-invalid { outline: 3px solid #ef4444 !important; outline-offset: 2px; border-radius: 10px; }
 /* Banner nhắc khi đang nhập cho ngày khác hôm nay */

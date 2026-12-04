@@ -123,6 +123,7 @@ function collectDefectProducts() {
                     ma_loi_code: selectedMaLoi.ten_ma || null,
                     mo_ta_loi: selectedMaLoi.ten_mo_ta || null,
                     nhom_loi: selectedMaLoi.ten_nhom || null,
+                    lap_lai_3: itemRepeatFlag(item),
                     image_path: blockImagePaths[block.dataset.blockId] || null
                 });
             }
@@ -152,9 +153,9 @@ async function submitReport() {
     if (!ensureStationSelected()) return;
     const station = getActiveStation();
 
-    const defect_products = collectDefectProducts();
-    if (!defect_products) return;
-    if (defect_products.length === 0) {
+    const checked = collectDefectProducts();
+    if (!checked) return;
+    if (checked.length === 0) {
         showToast('Chưa có Sản phẩm lỗi mới để lưu.', { type: 'warn' });
         return;
     }
@@ -163,6 +164,11 @@ async function submitReport() {
         && !confirm(`Đã sang ngày ${fmtDate(todayStr())}. Vẫn lưu cho ngày ${fmtDate(reportDateStr)}?`)) {
         return;
     }
+    // Hỏi "lỗi lặp lại 3 chiếc liên tiếp?" (chỉ hỏi 1 lần, lúc Ghi nhận).
+    isSubmittingReport = true;
+    try { await ensureRepeatAnswers(); } finally { isSubmittingReport = false; }
+    const defect_products = collectDefectProducts();
+    if (!defect_products || defect_products.length === 0) return;
     const payload = {
         plan_id: parseInt(planId),
         date: reportDateStr,
@@ -170,6 +176,7 @@ async function submitReport() {
         defect_products: defect_products,
         pending_failed_count: getPendingFailedCount(),
         append_only: true,
+        repeat_confirm: true,
         client_request_id: newRequestId()
     };
 
@@ -194,6 +201,7 @@ async function submitReport() {
             const data = await res.json().catch(() => ({}));
             btn.innerHTML = '<i class="fas fa-check me-2"></i> THÀNH CÔNG!';
             btn.style.background = '#10b981';
+            rememberSubmittedProducts(defect_products);
             clearSubmittedEntry(defect_products.length, Number(data.last_sp_index));
             await fetchOutputTotal();
             loadPosSummary();
@@ -226,6 +234,7 @@ async function submitReport() {
 
 function queueOfflinePayload(payload, savedCount) {
     savePayloadOffline(payload);
+    if (Array.isArray(payload.defect_products)) rememberSubmittedProducts(payload.defect_products);
     // Xoá form ngay để QC không bấm lưu lại lần nữa (nguyên nhân ghi trùng trước đây).
     clearSubmittedEntry(savedCount, NaN);
     showToast('Mất kết nối — đã lưu tạm trên máy, sẽ tự gửi khi có mạng.', { type: 'warn', duration: 5000 });

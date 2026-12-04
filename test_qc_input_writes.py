@@ -156,7 +156,7 @@ class QCInputWritesTest(unittest.TestCase):
         self.assertEqual(page.status_code, 200, page.text[:200])
         import re
         urls = re.findall(r'(?:src|href)="(/assets/qc_input/[^"]+)"', page.text)
-        self.assertGreaterEqual(len(urls), 10)  # 1 CSS + 9 JS
+        self.assertGreaterEqual(len(urls), 11)  # 1 CSS + 10 JS
         for url in urls:
             self.assertRegex(url, r'\?v=\d+$')
             self.assertEqual(self.client.get(url).status_code, 200, url)
@@ -168,6 +168,36 @@ class QCInputWritesTest(unittest.TestCase):
         self.client.cookies.clear()
         res = self.client.post('/login', data={'ma_nv': other}, follow_redirects=False)
         self.assertEqual(res.headers['location'], '/')
+
+    def multi_rows(self):
+        return self.scalar("SELECT COUNT(*) FROM qc_defect_multi WHERE plan_id=%s", (PLAN_ID,))
+
+    def test_repeat_3_saved_only_when_qc_confirms(self):
+        # Client mới (repeat_confirm): 3 SP cùng combo nhưng QC trả lời "Không" → không ghi CAP
+        body = self.error_body(3)
+        body['repeat_confirm'] = True
+        self.assertEqual(self.client.post('/api/qc/error-log-sp', json=body).status_code, 200)
+        self.assertEqual(self.multi_rows(), 0)
+        self.assertEqual(self.scalar("SELECT COUNT(*) FROM qc_defect d JOIN qc_error_log_sp l "
+                                     "ON l.id=d.error_log_sp_id WHERE l.plan_id=%s AND d.lap_lai_3", (PLAN_ID,)), 0)
+        # QC xác nhận "Có" ở chiếc tiếp theo → 1 dòng qc_defect_multi + lap_lai_3
+        body = self.error_body(1)
+        body['repeat_confirm'] = True
+        body['defect_products'][0]['defects'][0]['lap_lai_3'] = True
+        self.assertEqual(self.client.post('/api/qc/error-log-sp', json=body).status_code, 200)
+        self.assertEqual(self.multi_rows(), 1)
+        recent = self.client.get('/api/qc/error-log-sp/recent-combos',
+                                 params={'plan_id': PLAN_ID, 'date': DAY, 'station': 'TEST'})
+        self.assertEqual(recent.status_code, 200, recent.text)
+        products = recent.json()['products']
+        self.assertEqual([p['sp_index'] for p in products], [2, 3, 4])
+        self.assertEqual([p['defects'][0]['lap_lai_3'] for p in products], [False, False, True])
+        self.assertEqual(products[0]['defects'][0]['ma_loi_id'], self.ma_loi_id)
+
+    def test_legacy_payload_keeps_auto_repeat_detection(self):
+        # Hàng chờ offline từ bản cũ (không có repeat_confirm) → vẫn tự phát hiện như trước
+        self.assertEqual(self.client.post('/api/qc/error-log-sp', json=self.error_body(3)).status_code, 200)
+        self.assertEqual(self.multi_rows(), 1)
 
     def test_quick_defect_combos_still_works(self):
         self.client.post('/api/qc/error-log-sp', json=self.error_body(1))

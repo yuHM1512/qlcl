@@ -240,10 +240,16 @@ def api_qc_error_log_sp_create(request: Request, body: Dict[str, Any] = Body(...
                 return True
         return False
 
-    # Auto detect lap_lai_3 when 3 consecutive products share same defect combo
+    # repeat_confirm: client mới hỏi QC "lỗi lặp lại ở 3 chiếc liên tiếp?" (Có/Không) và gửi
+    # lap_lai_3 = true/false theo câu trả lời → chỉ ghi nhận khi QC xác nhận Có.
+    # Payload cũ (hàng chờ offline) không có cờ này → giữ cách tự phát hiện theo SP lỗi liền nhau.
+    repeat_confirm = body.get("repeat_confirm") is True
     for idx, prod in enumerate(defect_products):
         defects = prod.get("defects", []) or []
         for d in defects:
+            if repeat_confirm:
+                d["lap_lai_3"] = d.get("lap_lai_3") is True
+                continue
             d["lap_lai_3"] = False
             if idx >= 2:
                 key = _defect_key(d)
@@ -405,9 +411,24 @@ def api_qc_error_log_sp_create(request: Request, body: Dict[str, Any] = Body(...
                     , (output, log_id)
                 )
 
+            new_sp_indices = [base_index + i for i in range(1, defect_count + 1)]
+            time_by_sp = {
+                sp_idx: (failed_times[i] if i < len(failed_times) else None)
+                for i, sp_idx in enumerate(new_sp_indices)
+            }
+            records = []
+            if repeat_confirm:
+                # Ghi qc_defect_multi đúng các combo QC đã xác nhận "Có" (mỗi SP 1 dòng/combo).
+                for sp_idx, prod in zip(new_sp_indices, defect_products):
+                    seen = set()
+                    for d in prod.get("defects", []) or []:
+                        key = (d.get("bo_phan_id"), d.get("chi_tiet_id"), d.get("ma_loi_id"))
+                        if d.get("lap_lai_3") and key not in seen:
+                            seen.add(key)
+                            records.append((sp_idx, key))
             # Detect 3 consecutive failed products sharing same (bo_phan, chi_tiet, ma_loi)
             # and log to qc_defect_multi at the 3rd occurrence only.
-            if defect_products and pending_failed_count > 0:
+            elif defect_products and pending_failed_count > 0:
                 min_sp = max(1, base_index - 2)
                 max_sp = base_index + defect_count
                 cur.execute(
@@ -426,13 +447,6 @@ def api_qc_error_log_sp_create(request: Request, body: Dict[str, Any] = Body(...
                 def _get_keys(sp_idx: int) -> set:
                     return sp_map.get(sp_idx, set())
 
-                new_sp_indices = [base_index + i for i in range(1, defect_count + 1)]
-                time_by_sp = {}
-                for i, sp_idx in enumerate(new_sp_indices):
-                    t = failed_times[i] if i < len(failed_times) else None
-                    time_by_sp[sp_idx] = t
-
-                records = []
                 for sp_idx in new_sp_indices:
                     keys_cur = _get_keys(sp_idx)
                     if not keys_cur:
@@ -444,54 +458,54 @@ def api_qc_error_log_sp_create(request: Request, body: Dict[str, Any] = Body(...
                         if key in keys_prev1 and key in keys_prev2 and key not in keys_prev3:
                             records.append((sp_idx, key))
 
-                if records:
-                    bp_ids = {k[0] for _, k in records if k[0] is not None}
-                    ct_ids = {k[1] for _, k in records if k[1] is not None}
-                    ml_ids = {k[2] for _, k in records if k[2] is not None}
+            if records:
+                bp_ids = {k[0] for _, k in records if k[0] is not None}
+                ct_ids = {k[1] for _, k in records if k[1] is not None}
+                ml_ids = {k[2] for _, k in records if k[2] is not None}
 
-                    bp_map = {}
-                    ct_map = {}
-                    ml_map = {}
-                    if bp_ids:
-                        cur.execute(
-                            "SELECT id, ten_bo_phan FROM public.dm_bo_phan WHERE id = ANY(%s)",
-                            (list(bp_ids),)
-                        )
-                        bp_map = {row[0]: row[1] for row in cur.fetchall()}
-                    if ct_ids:
-                        cur.execute(
-                            "SELECT id, ten_chi_tiet FROM public.dm_chi_tiet WHERE id = ANY(%s)",
-                            (list(ct_ids),)
-                        )
-                        ct_map = {row[0]: row[1] for row in cur.fetchall()}
-                    if ml_ids:
-                        cur.execute(
-                            "SELECT id, ten_ma FROM public.dm_ma_loi WHERE id = ANY(%s)",
-                            (list(ml_ids),)
-                        )
-                        ml_map = {row[0]: row[1] for row in cur.fetchall()}
+                bp_map = {}
+                ct_map = {}
+                ml_map = {}
+                if bp_ids:
+                    cur.execute(
+                        "SELECT id, ten_bo_phan FROM public.dm_bo_phan WHERE id = ANY(%s)",
+                        (list(bp_ids),)
+                    )
+                    bp_map = {row[0]: row[1] for row in cur.fetchall()}
+                if ct_ids:
+                    cur.execute(
+                        "SELECT id, ten_chi_tiet FROM public.dm_chi_tiet WHERE id = ANY(%s)",
+                        (list(ct_ids),)
+                    )
+                    ct_map = {row[0]: row[1] for row in cur.fetchall()}
+                if ml_ids:
+                    cur.execute(
+                        "SELECT id, ten_ma FROM public.dm_ma_loi WHERE id = ANY(%s)",
+                        (list(ml_ids),)
+                    )
+                    ml_map = {row[0]: row[1] for row in cur.fetchall()}
 
-                    for sp_idx, key in records:
-                        bp_id, ct_id, ml_id = key
-                        t = time_by_sp.get(sp_idx)
-                        time_val = t.time() if hasattr(t, "time") else datetime.now(_VN_TZ).time()
-                        cur.execute(
-                            """
-                            INSERT INTO public.qc_defect_multi
-                            (plan_id, date, station, time, bo_phan, chi_tiet, ma_loi, ma_nv)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                            """,
-                            (
-                                plan_id,
-                                date_str,
-                                station,
-                                time_val,
-                                bp_map.get(bp_id) if bp_id is not None else None,
-                                ct_map.get(ct_id) if ct_id is not None else None,
-                                ml_map.get(ml_id) if ml_id is not None else None,
-                                ma_nv_db,
-                            )
+                for sp_idx, key in records:
+                    bp_id, ct_id, ml_id = key
+                    t = time_by_sp.get(sp_idx)
+                    time_val = t.time() if hasattr(t, "time") else datetime.now(_VN_TZ).time()
+                    cur.execute(
+                        """
+                        INSERT INTO public.qc_defect_multi
+                        (plan_id, date, station, time, bo_phan, chi_tiet, ma_loi, ma_nv)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        (
+                            plan_id,
+                            date_str,
+                            station,
+                            time_val,
+                            bp_map.get(bp_id) if bp_id is not None else None,
+                            ct_map.get(ct_id) if ct_id is not None else None,
+                            ml_map.get(ml_id) if ml_id is not None else None,
+                            ma_nv_db,
                         )
+                    )
             response = {
                 "status": "ok",
                 "id": log_id,
@@ -1330,6 +1344,46 @@ def api_qc_error_log_sp_get(
                     "defect_products": defect_products,
                 }
             }
+
+@router.get("/api/qc/error-log-sp/recent-combos", dependencies=[Depends(core.require_plan_reader)])
+def api_qc_error_log_sp_recent_combos(
+    plan_id: int = Query(...),
+    date_str: str = Query(..., alias="date"),
+    station: Optional[str] = Query(None),
+    limit: int = Query(3, ge=1, le=10),
+):
+    """Combo lỗi (bộ phận - chi tiết - mã lỗi) của vài SP lỗi gần nhất đã lưu,
+    để trang nhập liệu hỏi QC "lỗi lặp lại ở 3 chiếc liên tiếp?" khi chọn lỗi."""
+    with core.get_db_connection() as conn:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                """
+                WITH log AS (
+                    SELECT id FROM public.qc_error_log_sp
+                    WHERE plan_id = %s AND date = %s AND COALESCE(station, '') = COALESCE(%s, '')
+                    ORDER BY id DESC LIMIT 1
+                ), last_sp AS (
+                    SELECT DISTINCT d.sp_index FROM public.qc_defect d JOIN log ON d.error_log_sp_id = log.id
+                    ORDER BY d.sp_index DESC LIMIT %s
+                )
+                SELECT d.sp_index, d.bo_phan_id, d.chi_tiet_id, d.ma_loi_id, COALESCE(d.lap_lai_3, FALSE) AS lap_lai_3
+                FROM public.qc_defect d
+                JOIN log ON d.error_log_sp_id = log.id
+                JOIN last_sp USING (sp_index)
+                ORDER BY d.sp_index, d.id
+                """,
+                (plan_id, date_str, station, limit),
+            )
+            products: Dict[int, List[Dict]] = {}
+            for r in cur.fetchall():
+                products.setdefault(r["sp_index"], []).append({
+                    "bo_phan_id": r["bo_phan_id"],
+                    "chi_tiet_id": r["chi_tiet_id"],
+                    "ma_loi_id": r["ma_loi_id"],
+                    "lap_lai_3": bool(r["lap_lai_3"]),
+                })
+    return {"products": [{"sp_index": k, "defects": v} for k, v in sorted(products.items())]}
+
 
 @router.get("/qc-input/rework")
 def qc_rework_page(request: Request):
