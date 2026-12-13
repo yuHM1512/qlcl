@@ -310,7 +310,7 @@ async function adjustOutputStatus(status) {
                  <thead>
                      <tr>
                          <th style="width: 160px;">Loại lỗi</th>
-                         <th>Vị trí</th>
+                         <th>Chi tiết - Dạng lỗi</th>
                          <th class="text-center" style="width: 64px;">HĐKP</th>
                          <th class="text-end" style="width: 84px;">Số lượng</th>
                      </tr>

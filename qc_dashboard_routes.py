@@ -55,7 +55,7 @@ def api_qc_dashboard_filters(
                     where_clauses.append(f"{resolved_bo_phan_expr} = %s")
                     params.append(bo_phan)
                 if include_station and station:
-                    where_clauses.append("COALESCE(o.station, '') = %s")
+                    where_clauses.append(f"{core.dashboard_station_sql('o.station')} = %s")
                     params.append(station)
                 if include_ma_hang and ma_hang:
                     where_clauses.append("COALESCE(p.ma_hang, '') = %s")
@@ -83,7 +83,7 @@ def api_qc_dashboard_filters(
             cur.execute(sql, tuple(params))
             bo_phan_options = [r["value"] for r in cur.fetchall()]
 
-            sql, params = option_query("o.station", "o.station", include_bo_phan=True)
+            sql, params = option_query(core.dashboard_station_sql("o.station"), core.dashboard_station_sql("o.station"), include_bo_phan=True)
             cur.execute(sql, tuple(params))
             station_options = [r["value"] for r in cur.fetchall()]
 
@@ -163,7 +163,7 @@ def api_qc_dashboard_prev_date(
                 resolved_bo_phan_expr=resolved_bo_phan_expr,
             )
             if station_for_calc:
-                where_clauses.append("COALESCE(o.station, '') = %s")
+                where_clauses.append(f"{core.dashboard_station_sql('o.station')} = %s")
                 params.append(station_for_calc)
 
             where_sql = " AND ".join(where_clauses)
@@ -270,7 +270,7 @@ def api_qc_dashboard(
                 base_clauses_calc.append(f"{resolved_bo_phan_expr} = %s")
                 base_params_calc.append(bo_phan)
             if station_for_calc:
-                base_clauses_calc.append("COALESCE(o.station, '') = %s")
+                base_clauses_calc.append(f"{core.dashboard_station_sql('o.station')} = %s")
                 base_params_calc.append(station_for_calc)
             if ma_hang:
                 base_clauses_calc.append("COALESCE(p.ma_hang, '') = %s")
@@ -330,7 +330,7 @@ def api_qc_dashboard(
             # By station summary
             cur.execute(f"""
                 SELECT
-                    COALESCE(NULLIF(o.station, ''), 'N/A') AS station,
+                    COALESCE(NULLIF({core.dashboard_station_sql('o.station')}, ''), 'N/A') AS station,
                     SUM(o.delta) AS inspected_total,
                     SUM(CASE WHEN o.status = 'Failed' THEN o.delta ELSE 0 END) AS defect_total,
                     CASE
@@ -350,7 +350,7 @@ def api_qc_dashboard(
                 LEFT JOIN public.dm_loai_hang lh ON lh.ten_loai = p.loai_hang
                 LEFT JOIN public.dm_loai_hang_target tgt ON tgt.id_type = lh.id_type
                 WHERE {where_sql_station}
-                GROUP BY COALESCE(NULLIF(o.station, ''), 'N/A')
+                GROUP BY COALESCE(NULLIF({core.dashboard_station_sql('o.station')}, ''), 'N/A')
                 ORDER BY inspected_total DESC, station
             """, tuple(base_params_station))
             station_rows = cur.fetchall()
@@ -365,7 +365,7 @@ def api_qc_dashboard(
                 bucket_clauses.append(f"{resolved_bo_phan_expr} = %s")
                 bucket_params.append(bo_phan)
             if station_for_calc:
-                bucket_clauses.append("COALESCE(o.station, '') = %s")
+                bucket_clauses.append(f"{core.dashboard_station_sql('o.station')} = %s")
                 bucket_params.append(station_for_calc)
             if ma_hang:
                 bucket_clauses.append("COALESCE(p.ma_hang, '') = %s")
@@ -412,7 +412,7 @@ def api_qc_dashboard(
                 pos_clauses.append(f"{resolved_bo_phan_expr} = %s")
                 pos_params.append(bo_phan)
             if station_for_calc:
-                pos_clauses.append("COALESCE(sp.station, '') = %s")
+                pos_clauses.append(f"{core.dashboard_station_sql('sp.station')} = %s")
                 pos_params.append(station_for_calc)
             if ma_hang:
                 pos_clauses.append("COALESCE(p.ma_hang, '') = %s")
@@ -428,7 +428,7 @@ def api_qc_dashboard(
                     {_bucket_case("timezone('Asia/Bangkok', sp.created_at)::time")} AS time_bucket,
                     COALESCE(NULLIF(bp.ten_bo_phan, ''), '(Trống)') AS bo_phan_name,
                     COALESCE(NULLIF(ct.ten_chi_tiet, ''), '(Trống)') AS chi_tiet_name,
-                    COALESCE(NULLIF(ml.ten_ma, ''), '(Trống)') AS ma_loi_name,
+                    COALESCE({core.DEFECT_NAME_SQL}, '(Trống)') AS ma_loi_name,
                     COUNT(*) AS qty
                 FROM public.qc_defect d
                 JOIN public.qc_error_log_sp sp ON sp.id = d.error_log_sp_id
@@ -440,6 +440,7 @@ def api_qc_dashboard(
                 LEFT JOIN public.dm_bo_phan bp ON bp.id = d.bo_phan_id
                 LEFT JOIN public.dm_chi_tiet ct ON ct.id = d.chi_tiet_id
                 LEFT JOIN public.dm_ma_loi ml ON ml.id = d.ma_loi_id
+                LEFT JOIN public.dm_mo_ta_loi mt ON mt.id = d.mo_ta_loi_id
                 WHERE {pos_where_sql}
                 GROUP BY time_bucket, bo_phan_name, chi_tiet_name, ma_loi_name
                 """,
@@ -457,7 +458,7 @@ def api_qc_dashboard(
                 defect_clauses.append(f"{resolved_bo_phan_expr} = %s")
                 defect_params.append(bo_phan)
             if station_for_calc:
-                defect_clauses.append("COALESCE(sp.station, '') = %s")
+                defect_clauses.append(f"{core.dashboard_station_sql('sp.station')} = %s")
                 defect_params.append(station_for_calc)
             if ma_hang:
                 defect_clauses.append("COALESCE(p.ma_hang, '') = %s")
@@ -471,7 +472,7 @@ def api_qc_dashboard(
                 SELECT
                     COALESCE(NULLIF(bp.ten_bo_phan, ''), '(Trống)') AS bo_phan_name,
                     COALESCE(NULLIF(ct.ten_chi_tiet, ''), '(Trống)') AS chi_tiet_name,
-                    COALESCE(NULLIF(ml.ten_ma, ''), d.ma_loi_id::text, '(Trống)') AS ma_loi_name,
+                    COALESCE({core.DEFECT_NAME_SQL}, '(Trống)') AS ma_loi_name,
                     COUNT(*) AS qty
                 FROM public.qc_defect d
                 JOIN public.qc_error_log_sp sp ON sp.id = d.error_log_sp_id
@@ -483,6 +484,7 @@ def api_qc_dashboard(
                 LEFT JOIN public.dm_bo_phan bp ON bp.id = d.bo_phan_id
                 LEFT JOIN public.dm_chi_tiet ct ON ct.id = d.chi_tiet_id
                 LEFT JOIN public.dm_ma_loi ml ON ml.id = d.ma_loi_id
+                LEFT JOIN public.dm_mo_ta_loi mt ON mt.id = d.mo_ta_loi_id
                 WHERE {defect_where_sql}
                 GROUP BY bo_phan_name, chi_tiet_name, ma_loi_name
             """, tuple(defect_params))
@@ -549,7 +551,7 @@ def api_qc_dashboard(
         qty = int(r.get("qty") or 0)
         if qty <= 0:
             continue
-        combo_key = f"{bp_name} - {ct_name} - {ml_name}"
+        combo_key = core.defect_combo_label(ct_name, ml_name, bp_name)
         combo_by_bucket.setdefault(bucket, {})
         combo_by_bucket[bucket][combo_key] = combo_by_bucket[bucket].get(combo_key, 0) + qty
 
@@ -625,6 +627,7 @@ def api_qc_dashboard(
             continue
         if ma_loi_chi_tiet and ct_name != ma_loi_chi_tiet:
             continue
+        ml_name = core.normalize_defect_name(ml_name)
         ma_loi_filtered_counts[ml_name] = ma_loi_filtered_counts.get(ml_name, 0) + qty
 
     ma_loi_total = sum(ma_loi_filtered_counts.values())
@@ -647,7 +650,7 @@ def api_qc_dashboard(
         qty = int(r.get("qty") or 0)
         if qty <= 0:
             continue
-        combo_key = f"{bp_name} - {ct_name} - {ml_name}"
+        combo_key = core.defect_combo_label(ct_name, ml_name, bp_name)
         defect_combo_counts[combo_key] = defect_combo_counts.get(combo_key, 0) + qty
     defect_combos = [
         {"combo": k, "count": v}

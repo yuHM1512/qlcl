@@ -484,13 +484,19 @@
             return `<div class="flex items-center gap-2">${thumbs}</div>`;
         }
 
+        // Combo lỗi cho người đọc: "Chi tiết - Dạng lỗi" (server gửi label); ma_loi/vi_tri vẫn là khoá lưu CAP.
+        function comboText(x) {
+            const text = x.label || `${x.ma_loi} - ${x.vi_tri}`;
+            return String(text).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+        }
+
         function renderRow(r) {
             const rate = (r.rate_percent ?? 0).toFixed(1);
             const target = r.target_percent != null ? `${r.target_percent}%` : '--';
-            const overBody = (r.over_target_list || []).map(x => `${x.ma_loi} - ${x.vi_tri} - ${x.rate_percent.toFixed(1)}%`).join('<br>') || `Mục tiêu: ${target}<br>Tỷ lệ thực tế: ${rate}%`;
-            const massBody = (r.mass_list || []).map(x => `${x.ma_loi} - ${x.vi_tri} - ${x.qty}`).join('<br>') || 'Không có';
-            const seriousBody = (r.serious_list || []).map(x => `${x.ma_loi} - ${x.vi_tri} - ${x.qty}`).join('<br>') || 'Không có';
-            const multiBody = (r.multi_list || []).map(x => `${x.ma_loi} - ${x.vi_tri} - ${x.consecutive}`).join('<br>') || 'Không có';
+            const overBody = (r.over_target_list || []).map(x => `${comboText(x)} - ${x.rate_percent.toFixed(1)}%`).join('<br>') || `Mục tiêu: ${target}<br>Tỷ lệ thực tế: ${rate}%`;
+            const massBody = (r.mass_list || []).map(x => `${comboText(x)} - ${x.qty}`).join('<br>') || 'Không có';
+            const seriousBody = (r.serious_list || []).map(x => `${comboText(x)} - ${x.qty}`).join('<br>') || 'Không có';
+            const multiBody = (r.multi_list || []).map(x => `${comboText(x)} - ${x.consecutive}`).join('<br>') || 'Không có';
             return `
                 <div class="grid grid-cols-11 gap-3 items-center text-sm font-semibold">
                     <div>${r.don_vi}</div>
@@ -527,9 +533,9 @@
 
             const seriousRows = (r.serious_list || []).map(x => `
                 <div class="grid grid-cols-4 gap-3 text-sm items-center py-3 px-4 bg-surface-lowest rounded-xl shadow-sm hover:shadow-cloud transition">
-                    <div class="font-semibold text-on-surface">${x.ma_loi} - ${x.vi_tri}</div>
+                    <div class="font-semibold text-on-surface">${comboText(x)}</div>
                     <div class="font-semibold text-on-surface">${x.qty}</div>
-                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${x.ma_loi} - ${x.vi_tri}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i nghi&#x00EAm tr&#x1ECD;ng" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
+                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${comboText(x)}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i nghi&#x00EAm tr&#x1ECD;ng" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
                         ${renderThumbs(x.images || [])}
                     </div>
                     <div class="pl-4"><div class="hdkp-control flex items-center gap-2"><input type="checkbox" class="hdkp-toggle h-4 w-4 rounded text-primary focus:ring-primary cursor-pointer accent-primary" ${x.hdkp_pdf ? 'checked' : ''}><button class="hdkp-btn ${x.hdkp_pdf ? '' : 'hidden'} btn-tertiary px-2 py-1 text-xs" type="button" data-dps-id="${x.action_id || ""}">&#x0110;i&#x1EC1;n H&#x0110;KP</button><a class="hdkp-view ${x.hdkp_pdf ? '' : 'hidden'} btn btn-sm btn-success" href="${x.hdkp_pdf || "#"}" target="_blank"><i class="fas fa-file-pdf"></i> Xem</a></div></div>
@@ -537,9 +543,9 @@
 
             const multiRows = (r.multi_list || []).map(x => `
                 <div class="grid grid-cols-4 gap-3 text-sm items-center py-3 px-4 bg-surface-lowest rounded-xl shadow-sm hover:shadow-cloud transition">
-                    <div class="font-semibold text-on-surface">${x.ma_loi} - ${x.vi_tri}</div>
+                    <div class="font-semibold text-on-surface">${comboText(x)}</div>
                     <div class="font-semibold text-on-surface">${x.consecutive}</div>
-                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${x.ma_loi} - ${x.vi_tri}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i nguy c&#x1A1; h&#x00E0;ng lo&#x1EA1;t" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
+                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${comboText(x)}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i nguy c&#x1A1; h&#x00E0;ng lo&#x1EA1;t" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
                         ${renderThumbs(x.images || [])}
                     </div>
                     <div class="pl-4"><div class="hdkp-control flex items-center gap-2"><input type="checkbox" class="hdkp-toggle h-4 w-4 rounded text-primary focus:ring-primary cursor-pointer accent-primary" ${x.hdkp_pdf ? 'checked' : ''}><button class="hdkp-btn ${x.hdkp_pdf ? '' : 'hidden'} btn-tertiary px-2 py-1 text-xs" type="button" data-dps-id="${x.action_id || ""}">&#x0110;i&#x1EC1;n H&#x0110;KP</button><a class="hdkp-view ${x.hdkp_pdf ? '' : 'hidden'} btn btn-sm btn-success" href="${x.hdkp_pdf || "#"}" target="_blank"><i class="fas fa-file-pdf"></i> Xem</a></div></div>
@@ -549,18 +555,18 @@
             const target = r.target_percent != null ? `${r.target_percent}%` : '--';
             const overRows = (r.over_target_list || []).map(x => `
                 <div class="grid grid-cols-4 gap-3 text-sm items-center py-3 px-4 bg-surface-lowest rounded-xl shadow-sm hover:shadow-cloud transition">
-                    <div class="font-semibold text-on-surface">${x.ma_loi} - ${x.vi_tri}</div>
+                    <div class="font-semibold text-on-surface">${comboText(x)}</div>
                     <div class="font-semibold text-on-surface">${x.rate_percent.toFixed(1)}%</div>
-                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${x.ma_loi} - ${x.vi_tri}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i v&#x01B0;&#x1EE3;t m&#x1EE5;c ti&#x00EA;u" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
+                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${comboText(x)}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i v&#x01B0;&#x1EE3;t m&#x1EE5;c ti&#x00EA;u" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
                         ${renderThumbs(x.images || [])}
                     </div>
                     <div class="pl-4"><div class="hdkp-control flex items-center gap-2"><input type="checkbox" class="hdkp-toggle h-4 w-4 rounded text-primary focus:ring-primary cursor-pointer accent-primary" ${x.hdkp_pdf ? 'checked' : ''}><button class="hdkp-btn ${x.hdkp_pdf ? '' : 'hidden'} btn-tertiary px-2 py-1 text-xs" type="button" data-dps-id="${x.action_id || ""}">&#x0110;i&#x1EC1;n H&#x0110;KP</button><a class="hdkp-view ${x.hdkp_pdf ? '' : 'hidden'} btn btn-sm btn-success" href="${x.hdkp_pdf || "#"}" target="_blank"><i class="fas fa-file-pdf"></i> Xem</a></div></div>
                 </div>`).join('');
             const massRows = (r.mass_list || []).map(x => `
                 <div class="grid grid-cols-4 gap-3 text-sm items-center py-3 px-4 bg-surface-lowest rounded-xl shadow-sm hover:shadow-cloud transition">
-                    <div class="font-semibold text-on-surface">${x.ma_loi} - ${x.vi_tri}</div>
+                    <div class="font-semibold text-on-surface">${comboText(x)}</div>
                     <div class="font-semibold text-on-surface">${x.qty}</div>
-                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${x.ma_loi} - ${x.vi_tri}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i &#x0111;&#x1EA1;i tr&#x00E0;" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
+                    <div class="space-y-2"><button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${comboText(x)}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="L&#x1ED7;i &#x0111;&#x1EA1;i tr&#x00E0;" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
                         ${renderThumbs(x.images || [])}
                     </div>
                     <div class="pl-4"><div class="hdkp-control flex items-center gap-2"><input type="checkbox" class="hdkp-toggle h-4 w-4 rounded text-primary focus:ring-primary cursor-pointer accent-primary" ${x.hdkp_pdf ? 'checked' : ''}><button class="hdkp-btn ${x.hdkp_pdf ? '' : 'hidden'} btn-tertiary px-2 py-1 text-xs" type="button" data-dps-id="${x.action_id || ""}">&#x0110;i&#x1EC1;n H&#x0110;KP</button><a class="hdkp-view ${x.hdkp_pdf ? '' : 'hidden'} btn btn-sm btn-success" href="${x.hdkp_pdf || "#"}" target="_blank"><i class="fas fa-file-pdf"></i> Xem</a></div></div>
@@ -571,7 +577,7 @@
                     <span class="material-symbols-outlined text-sm">warning</span> Lỗi đại trà
                 </div>
                 <div class="grid grid-cols-4 gap-3 text-xs uppercase tracking-widest text-on-surface-variant font-semibold px-4 py-2 bg-surface-high/60 rounded-xl mt-1">
-                    <div>Mã lỗi - Vị trí</div>
+                    <div>Chi tiết - Dạng lỗi</div>
                     <div>Số lượng</div>
                     <div>Nguyên nhân &amp; Hành động</div>
                     <div>Mở hành động phòng ngừa</div>
@@ -587,7 +593,7 @@
                     </div>
                     <div class="px-4 text-sm font-semibold text-on-surface">Mục tiêu loại hàng: <span class="text-[#900B09]">${target}</span> <span class="text-surface-high mx-2">|</span> Tỷ lệ lỗi chung bucket: ${rate}%</div>
                     <div class="grid grid-cols-4 gap-3 text-xs uppercase tracking-widest text-on-surface-variant font-semibold px-4 py-2 bg-surface-high/60 rounded-xl mt-1">
-                        <div>Mã lỗi - Vị trí</div>
+                        <div>Chi tiết - Dạng lỗi</div>
                         <div>Tỷ lệ / tổng kiểm</div>
                         <div>Nguyên nhân &amp; Hành động</div>
                         <div>Mở hành động phòng ngừa</div>
@@ -600,12 +606,12 @@
             const comboRateStatus = `Tỉ lệ lỗi = ${rate}% - ${r.rate_percent > 0 && r.target_percent != null && r.rate_percent > r.target_percent ? 'Cần làm CAP' : 'Không cần làm CAP'}`;
             const comboRateRows = (r.combo_rate_top3 || []).map(x => `
                 <tr class="border-t border-surface-high/40">
-                    <td class="px-4 py-3 font-semibold text-on-surface">${x.ma_loi} - ${x.vi_tri}</td>
+                    <td class="px-4 py-3 font-semibold text-on-surface">${comboText(x)}</td>
                     <td class="px-4 py-3 text-right font-semibold text-[#900B09]">${x.ratio_percent.toFixed(1)}%</td>
                     <td class="px-4 py-3 text-right text-on-surface-variant">[${x.qty} / ${x.total_qty}]</td>
                     <td class="px-4 py-3 text-sm text-on-surface">
                         ${x.needs_cap ? `<div class="space-y-2">
-                            <button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${x.ma_loi} - ${x.vi_tri}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="Tỉ lệ theo dạng lỗi" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
+                            <button class="btn-primary px-4 py-2 text-xs font-semibold open-action-form" data-title="${comboText(x)}" data-plan-id="${r.plan_id}" data-date="${r.date}" data-time-bucket="${r.time_bucket}" data-station="${r.station || ''}" data-bo-phan="${r.qc_bo_phan || r.bo_phan || ''}" data-loai-loi="Tỉ lệ theo dạng lỗi" data-ma-loi="${x.ma_loi}" data-vi-tri="${x.vi_tri}" data-images="${encodeURIComponent(JSON.stringify(x.images || []))}">${capButtonText(x)}</button>
                             ${renderThumbs(x.images || [])}
                         </div>` : `<span class="text-on-surface-variant">--</span>`}
                     </td>
@@ -641,7 +647,7 @@
                             <span class="material-symbols-outlined text-sm">error</span> Lỗi nghiêm trọng
                         </div>
                         <div class="grid grid-cols-4 gap-3 text-xs uppercase tracking-widest text-on-surface-variant font-semibold px-4 py-2 bg-surface-high/60 rounded-xl mt-1">
-                            <div>Mã lỗi - Vị trí</div>
+                            <div>Chi tiết - Dạng lỗi</div>
                             <div>Số lượng</div>
                             <div>Nguyên nhân & Hành động</div>
                             <div>Mở hành động phòng ngừa</div>
@@ -656,7 +662,7 @@
                             <span class="material-symbols-outlined text-sm">warning_amber</span> Lỗi nguy cơ hàng loạt
                         </div>
                         <div class="grid grid-cols-4 gap-3 text-xs uppercase tracking-widest text-on-surface-variant font-semibold px-4 py-2 bg-surface-high/60 rounded-xl mt-1">
-                            <div>Mã lỗi - Vị trí</div>
+                            <div>Chi tiết - Dạng lỗi</div>
                             <div>Số chiếc liên tiếp</div>
                             <div>Nguyên nhân & Hành động</div>
                             <div>Mở hành động phòng ngừa</div>

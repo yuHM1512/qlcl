@@ -313,6 +313,30 @@ class QCRolesTest(unittest.TestCase):
         response=self.client.get('/api/qc/dashboard',params={'date_from':'2026-09-16','date_to':'2026-09-16','don_vi':'XN3'})
         self.assertEqual(response.status_code,200,response.text)
 
+    def test_dashboard_maps_hanging_kcs_stations_to_finished_goods(self):
+        # Công đoạn chuyền treo "Odr N - ..." (KCS) gộp vào bộ lọc "QC kiểm thành phẩm"
+        day = '2031-01-15'
+        with self.connection.cursor() as cur:
+            cur.execute("""INSERT INTO qc_output_sp_log (plan_id, date, station, delta, status, ma_nv) VALUES
+                           (-916001, %s, 'Odr 18 - KCS kiểm TP+kiểm nhãn', 1, 'Failed', %s),
+                           (-916001, %s, 'Odr 19 - KCS kiểm nhãn', 1, 'Passed', %s),
+                           (-916001, %s, 'QC kiểm thành phẩm', 1, 'Passed', %s),
+                           (-916001, %s, 'QC trước seam', 1, 'Passed', %s)""",
+                        (day, self.qc) * 4)
+        self.login(self.qa)
+        q = {'date_from': day, 'date_to': day, 'don_vi': 'XN2'}
+        filters = self.client.get('/api/qc/dashboard/filters', params=q).json()
+        self.assertEqual(filters['station'], ['QC kiểm thành phẩm', 'QC trước seam'])
+        data = self.client.get('/api/qc/dashboard', params={**q, 'station': 'QC kiểm thành phẩm'}).json()
+        summary = {r['station']: r for r in data['station_summary']}
+        self.assertEqual(set(summary), {'QC kiểm thành phẩm', 'QC trước seam'})
+        self.assertEqual(float(summary['QC kiểm thành phẩm']['inspected_total']), 3)
+        self.assertEqual(float(summary['QC kiểm thành phẩm']['defect_total']), 1)
+        # Dữ liệu gốc giữ nguyên tên công đoạn (TV-3 lọc theo Odr)
+        with self.connection.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM qc_output_sp_log WHERE plan_id=-916001 AND station LIKE 'Odr %%'")
+            self.assertEqual(cur.fetchone()[0], 2)
+
     def test_pages_and_navigation(self):
         for account in [self.qa,'B0443',self.qc]:
             self.login(account)

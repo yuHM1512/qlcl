@@ -706,6 +706,87 @@ def redirect_to_login_for_current_path(request: Request) -> RedirectResponse:
     return RedirectResponse(url=f"/login?next={quote(path, safe='/?=&%')}", status_code=303)
 
 
+DASHBOARD_KCS_STATION = "QC kiểm thành phẩm"
+
+
+def dashboard_station_sql(col: str) -> str:
+    """Trạm dùng cho bộ lọc/tổng hợp Dashboard QC.
+
+    Công đoạn chuyền treo lưu dạng "Odr N - <tên công đoạn>" (công đoạn KCS đồng bộ từ app
+    chuyền treo) → gộp vào "QC kiểm thành phẩm". Dữ liệu gốc giữ nguyên (TV-3 lọc theo Odr).
+    """
+    return (
+        f"(CASE WHEN {col} ~* '^[[:space:]]*Odr[[:space:]]*[0-9]+[[:space:]]*-' "
+        f"THEN '{DASHBOARD_KCS_STATION}' ELSE COALESCE(BTRIM({col}), '') END)"
+    )
+
+
+# Dạng lỗi cho người đọc (mô tả lỗi thay cho mã E1, C4...). Cần join:
+#   LEFT JOIN public.dm_ma_loi ml ON ml.id = d.ma_loi_id
+#   LEFT JOIN public.dm_mo_ta_loi mt ON mt.id = d.mo_ta_loi_id
+DEFECT_NAME_SQL = (
+    "COALESCE(NULLIF(BTRIM(mt.ten_mo_ta), ''), NULLIF(BTRIM(d.mo_ta_loi_snapshot), ''), "
+    "NULLIF(ml.ten_ma, ''), d.ma_loi_id::text)"
+)
+
+
+def normalize_defect_name(name: Optional[str]) -> str:
+    """Gộp cách viết khác nhau giữa các bộ danh mục: "Sót chỉ/bụi bông" = "Sót chỉ / bụi bông"."""
+    text = re.sub(r"\s+", " ", (name or "").strip())
+    return re.sub(r"\s*/\s*", " / ", text)
+
+
+def defect_combo_label(chi_tiet: Optional[str], loi: Optional[str], bo_phan: Optional[str] = None) -> str:
+    """Combo lỗi hiển thị cho quản lý: "Chi tiết - Dạng lỗi" (bỏ bộ phận, mô tả thay cho mã lỗi)."""
+    def clean(v: Optional[str]) -> str:
+        v = (v or "").strip()
+        return "" if v in ("(Trống)", "--") else v
+    place = clean(chi_tiet) or clean(bo_phan)
+    loi_text = normalize_defect_name(clean(loi)) or "--"
+    return f"{place} - {loi_text}" if place else loi_text
+
+
+def load_defect_names(cur, date_from: str, date_to: str, plan_id: Optional[int] = None):
+    """Trả về hàm (plan_id, mã lỗi) → dạng lỗi.
+
+    Mã lỗi có thể trùng giữa các bộ danh mục (S1 = "Đứt chỉ, hở" hoặc "Nếp gấp"), nên ưu tiên
+    mô tả của chính lỗi QC đã chọn trong kế hoạch; không có thì lấy mô tả của danh mục mới nhất.
+    """
+    by_plan: Dict[Tuple[Any, str], str] = {}
+    latest: Dict[str, str] = {}
+    with cur.connection.cursor() as c:
+        sql = f"""
+            SELECT DISTINCT ON (sp.plan_id, COALESCE(ml.ten_ma, d.ma_loi_id::text))
+                   sp.plan_id, COALESCE(ml.ten_ma, d.ma_loi_id::text), {DEFECT_NAME_SQL}
+            FROM public.qc_defect d
+            JOIN public.qc_error_log_sp sp ON sp.id = d.error_log_sp_id
+            LEFT JOIN public.dm_ma_loi ml ON ml.id = d.ma_loi_id
+            LEFT JOIN public.dm_mo_ta_loi mt ON mt.id = d.mo_ta_loi_id
+            WHERE sp.date BETWEEN %s AND %s {"AND sp.plan_id = %s" if plan_id is not None else ""}
+            ORDER BY sp.plan_id, COALESCE(ml.ten_ma, d.ma_loi_id::text), d.id DESC
+        """
+        c.execute(sql, (date_from, date_to) + ((plan_id,) if plan_id is not None else ()))
+        for pid, code, name in c.fetchall():
+            if code and name:
+                by_plan[(pid, str(code))] = name
+        c.execute("""
+            SELECT DISTINCT ON (ml.ten_ma) ml.ten_ma, mt.ten_mo_ta
+            FROM public.dm_ma_loi ml
+            JOIN public.dm_mo_ta_loi mt ON mt.ma_loi_id = ml.id
+            WHERE NULLIF(BTRIM(mt.ten_mo_ta), '') IS NOT NULL
+            ORDER BY ml.ten_ma, ml.id DESC
+        """)
+        latest = {code: (name or "").strip() for code, name in c.fetchall() if code}
+
+    def lookup(pid: Any, code: Optional[str]) -> str:
+        code = (code or "").strip()
+        if not code or code == "--":
+            return code or "--"
+        return by_plan.get((pid, code)) or latest.get(code) or code
+
+    return lookup
+
+
 def resolve_dashboard_default_station(
     cur,
     *,
@@ -750,15 +831,15 @@ def resolve_dashboard_default_station(
 
     cur.execute(
         f"""
-        SELECT o.station
+        SELECT {dashboard_station_sql("o.station")} AS station
         FROM public.qc_output_sp_log o
         JOIN public.prod_plan p ON p.id = o.plan_id
         LEFT JOIN public.quality_employees qe ON qe.ma_nv = o.ma_nv
         LEFT JOIN public.dm_loai_hang lh ON lh.ten_loai = p.loai_hang
         LEFT JOIN public.dm_loai_hang_target tgt ON tgt.id_type = lh.id_type
         WHERE {" AND ".join(where_clauses)}
-        GROUP BY o.station
-        ORDER BY SUM(CASE WHEN o.delta > 0 THEN o.delta ELSE 0 END) DESC, o.station
+        GROUP BY 1
+        ORDER BY SUM(CASE WHEN o.delta > 0 THEN o.delta ELSE 0 END) DESC, 1
         LIMIT 1
         """,
         tuple(params),

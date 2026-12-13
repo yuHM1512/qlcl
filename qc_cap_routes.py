@@ -466,6 +466,11 @@ def api_qc_cap(
                 GROUP BY sp.plan_id, sp.date, sp.station, qc_bo_phan, time_bucket
             """, (date_from, date_to))
             rework_rows = cur.fetchall()
+            defect_name = core.load_defect_names(cur, date_from, date_to)
+
+    def _label(r) -> str:
+        # Hiển thị cho quản lý: "Chi tiết - Dạng lỗi"; ma_loi/vi_tri vẫn là khoá lưu CAP.
+        return core.defect_combo_label(r.get("chi_tiet"), defect_name(r["plan_id"], r.get("ma_loi")), r.get("bo_phan"))
 
     def _vi_tri(bo_phan: str, chi_tiet: str) -> str:
         parts = [p for p in [bo_phan, chi_tiet] if p]
@@ -486,6 +491,7 @@ def api_qc_cap(
         serious_map.setdefault(key, []).append({
             "ma_loi": r["ma_loi"] or "--",
             "vi_tri": _vi_tri(r.get("bo_phan"), r.get("chi_tiet")),
+            "label": _label(r),
             "qty": int(r["qty"] or 0)
         })
 
@@ -509,6 +515,7 @@ def api_qc_cap(
         multi_map.setdefault(key, []).append({
             "ma_loi": r["ma_loi"] or "--",
             "vi_tri": _vi_tri(r.get("bo_phan"), r.get("chi_tiet")),
+            "label": _label(r),
             "consecutive": 3,
             "occurrences": int(r["occurrences"] or 0)
         })
@@ -519,6 +526,7 @@ def api_qc_cap(
         mass_combo_map.setdefault(key, []).append({
             "ma_loi": r.get("ma_loi") or "--",
             "vi_tri": _vi_tri(r.get("bo_phan"), r.get("chi_tiet")),
+            "label": _label(r),
             "qty": int(r.get("qty") or 0),
         })
 
@@ -557,6 +565,7 @@ def api_qc_cap(
             combo_entry = {
                 "ma_loi": item.get("ma_loi") or "--",
                 "vi_tri": item.get("vi_tri") or "--",
+                "label": item.get("label"),
                 "qty": qty,
                 "rate_percent": combo_rate,
             }
@@ -577,6 +586,7 @@ def api_qc_cap(
                 combo_rate_list.append({
                     "ma_loi": item.get("ma_loi") or "--",
                     "vi_tri": item.get("vi_tri") or "--",
+                    "label": item.get("label"),
                     "qty": qty,
                     "total_qty": defect_total,
                     "ratio_percent": (qty * 100.0 / defect_total),

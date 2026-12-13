@@ -879,6 +879,7 @@ def api_qc_input_pos_summary(
                 tuple(sp_params),
             )
             mass_rows = cur.fetchall()
+            defect_name = core.load_defect_names(cur, date_str, date_str, plan_id)
 
             # HDKP map (reuse same connection)
             cur.execute(
@@ -936,7 +937,7 @@ def api_qc_input_pos_summary(
             "ma_loi": ma_loi,
             "bo_phan": r.get("bo_phan") or "",
             "chi_tiet": r.get("chi_tiet") or "",
-            "vi_tri": f"{ma_loi} - {vi_tri}",
+            "vi_tri": core.defect_combo_label(r.get("chi_tiet"), defect_name(plan_id, ma_loi), r.get("bo_phan")),
             "qty": int(r.get("qty") or 0),
         })
 
@@ -951,7 +952,7 @@ def api_qc_input_pos_summary(
             "ma_loi": ma_loi,
             "bo_phan": r.get("bo_phan") or "",
             "chi_tiet": r.get("chi_tiet") or "",
-            "vi_tri": f"{ma_loi} - {vi_tri}",
+            "vi_tri": core.defect_combo_label(r.get("chi_tiet"), defect_name(plan_id, ma_loi), r.get("bo_phan")),
             "qty": int(r.get("occurrences") or 0),
         })
 
@@ -974,7 +975,7 @@ def api_qc_input_pos_summary(
             "ma_loi": ma_loi,
             "bo_phan": r.get("bo_phan") or "",
             "chi_tiet": r.get("chi_tiet") or "",
-            "vi_tri": f"{ma_loi} - {vi_tri}",
+            "vi_tri": core.defect_combo_label(r.get("chi_tiet"), defect_name(plan_id, ma_loi), r.get("bo_phan")),
             "qty": qty,
         })
 
@@ -1464,23 +1465,26 @@ def api_qc_rework_sp(
                     d.sp_index,
                     COUNT(*) as defect_items,
                     BOOL_AND(COALESCE(d.rework_done, FALSE)) as rework_done,
-                    ARRAY_AGG(DISTINCT CONCAT_WS(' - ', bp.ten_bo_phan, ct.ten_chi_tiet, ml.ten_ma)) as defect_list
+                    ARRAY_AGG(DISTINCT CONCAT_WS(' - ', COALESCE(NULLIF(ct.ten_chi_tiet, ''), bp.ten_bo_phan),
+                                                 {defect_name_sql})) as defect_list
                 FROM public.qc_defect d
                 JOIN public.qc_error_log_sp e ON e.id = d.error_log_sp_id
                 JOIN public.prod_plan p ON e.plan_id = p.id
                 LEFT JOIN public.dm_bo_phan bp ON d.bo_phan_id = bp.id
                 LEFT JOIN public.dm_chi_tiet ct ON d.chi_tiet_id = ct.id
                 LEFT JOIN public.dm_ma_loi ml ON d.ma_loi_id = ml.id
+                LEFT JOIN public.dm_mo_ta_loi mt ON mt.id = d.mo_ta_loi_id
                 WHERE e.date = %s
                   AND p.don_vi = %s
                   {plan_where}
                 GROUP BY e.id, e.plan_id, e.created_at, p.ke_hoach, p.ma_hang, p.loai_hang, d.sp_index
                 ORDER BY e.created_at ASC, d.sp_index ASC
-            """.format(plan_where=plan_where), tuple(params))
+            """.format(plan_where=plan_where, defect_name_sql=core.DEFECT_NAME_SQL), tuple(params))
             rows = cur.fetchall()
             for r in rows:
                 if r.get('created_at'):
                     r['created_at'] = str(r['created_at'])
+                r['defect_list'] = sorted({core.normalize_defect_name(x) for x in (r.get('defect_list') or []) if x})
             return {"rows": rows}
 
 

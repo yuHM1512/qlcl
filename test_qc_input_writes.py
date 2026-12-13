@@ -199,6 +199,29 @@ class QCInputWritesTest(unittest.TestCase):
         self.assertEqual(self.client.post('/api/qc/error-log-sp', json=self.error_body(3)).status_code, 200)
         self.assertEqual(self.multi_rows(), 1)
 
+    def test_combo_labels_use_chi_tiet_and_defect_name(self):
+        # Combo hiển thị "Chi tiết - Dạng lỗi" (bỏ bộ phận, mô tả thay cho mã lỗi)
+        with self.connection.cursor() as cur:
+            cur.execute("SELECT ten_chi_tiet FROM dm_chi_tiet WHERE id=%s", (self.chi_tiet_id,))
+            chi_tiet = cur.fetchone()[0]
+            cur.execute("SELECT ten_mo_ta FROM dm_mo_ta_loi WHERE id=%s", (self.mo_ta_loi_id,))
+            mo_ta = main.normalize_defect_name(cur.fetchone()[0])
+        expected = main.defect_combo_label(chi_tiet, mo_ta)
+        self.assertEqual(expected, f"{chi_tiet.strip()} - {mo_ta}")
+        body = self.error_body(3)
+        body['repeat_confirm'] = True
+        body['defect_products'][2]['defects'][0]['lap_lai_3'] = True
+        self.assertEqual(self.client.post('/api/qc/error-log-sp', json=body).status_code, 200)
+        summary = self.client.get('/api/qc/input/pos-summary', params={'plan_id': PLAN_ID, 'date': DAY, 'station': 'TEST'})
+        self.assertEqual(summary.status_code, 200, summary.text)
+        labels = {it['vi_tri'] for b in summary.json()['buckets'] for it in b['items']}
+        self.assertIn(expected, labels)
+        rework = self.client.get('/api/qc/rework-2', params={'date_str': DAY, 'plan_id': PLAN_ID, 'station': 'TEST'})
+        self.assertEqual(rework.status_code, 200, rework.text)
+        rows = rework.json() if isinstance(rework.json(), list) else rework.json().get('rows', [])
+        self.assertTrue(rows)
+        self.assertTrue(all(r['defect_list'] == [expected] for r in rows))
+
     def test_quick_defect_combos_still_works(self):
         self.client.post('/api/qc/error-log-sp', json=self.error_body(1))
         response = self.client.get(f'/api/qc/input/quick-defect-combos?plan_id={PLAN_ID}&station=TEST&date={DAY}')
