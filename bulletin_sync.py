@@ -173,7 +173,7 @@ def fetch_sheet_values(service: Any, spreadsheet_id: str, sheet_name: str, cell_
             range=f"'{safe_name}'!{cell_range}",
             valueRenderOption="FORMATTED_VALUE",
         )
-        .execute()
+        .execute(num_retries=5)
     )
     return result.get("values", [])
 

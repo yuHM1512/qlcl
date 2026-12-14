@@ -52,7 +52,7 @@ def _fetch_values(service, spreadsheet_id: str, range_str: str) -> list[list[Any
         service.spreadsheets()
         .values()
         .get(spreadsheetId=spreadsheet_id, range=range_str)
-        .execute()
+        .execute(num_retries=5)
     )
     return response.get("values", [])
 
@@ -82,7 +82,19 @@ def _cell(row: list, idx: int, default: str = "") -> str:
     return default
 
 
-def fetch_quality_index(credentials_file: Path, year: int | None = None) -> dict[str, Any]:
+def _fetch_quality_index_rows(credentials_file: Path, sheet_id: str) -> tuple[list[list[Any]], list[list[Any]]]:
+    service = _get_service(credentials_file)
+    rows = _fetch_values(service, sheet_id, "'Quality index'!A2:X100")
+    target_rows = _fetch_values(service, sheet_id, "'Target'!A2:E20")
+    return rows, target_rows
+
+
+def fetch_quality_index(
+    credentials_file: Path,
+    year: int | None = None,
+    *,
+    prefetched: tuple[list[list[Any]], list[list[Any]]] | None = None,
+) -> dict[str, Any]:
     """Fetch quality index dashboard data.
 
     Quality index sheet columns (0-indexed):
@@ -99,15 +111,10 @@ def fetch_quality_index(credentials_file: Path, year: int | None = None) -> dict
     if not sheet_id:
         raise ValueError("Chưa cấu hình QUALITY_INDEX_SPREADSHEET_ID trong .env")
 
-    service = _get_service(credentials_file)
-
-    rows = _fetch_values(
-        service, sheet_id, "'Quality index'!A2:X100"
-    )
-
-    target_rows = _fetch_values(
-        service, sheet_id, "'Target'!A2:E20"
-    )
+    if prefetched is not None:
+        rows, target_rows = prefetched
+    else:
+        rows, target_rows = _fetch_quality_index_rows(credentials_file, sheet_id)
 
     targets_by_year: dict[int, dict] = {}
     for tr in target_rows:
@@ -374,11 +381,16 @@ def fetch_rpm_detail(
 def sync_quality_index(credentials_file: Path) -> dict[str, Any]:
     """Fetch Quality Index from Sheets and update cache. Returns summary."""
     global _quality_index_cache, _quality_index_cache_time
-    data = fetch_quality_index(credentials_file, year=None)
+    sheet_id = _quality_index_sheet_id()
+    if not sheet_id:
+        raise ValueError("Chưa cấu hình QUALITY_INDEX_SPREADSHEET_ID trong .env")
+    # Read the sheet once and build every year from it (was 2 reads per year).
+    prefetched = _fetch_quality_index_rows(credentials_file, sheet_id)
+    data = fetch_quality_index(credentials_file, year=None, prefetched=prefetched)
     all_years = data.get("years", [])
     cache: dict[int, dict] = {}
     for y in all_years:
-        cache[y] = fetch_quality_index(credentials_file, year=y)
+        cache[y] = fetch_quality_index(credentials_file, year=y, prefetched=prefetched)
     with _cache_lock:
         _quality_index_cache = cache
         _quality_index_cache_time = datetime.now()
