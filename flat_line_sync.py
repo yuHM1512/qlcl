@@ -83,7 +83,7 @@ def fetch_sheet_values(
             valueRenderOption="FORMATTED_VALUE",
             dateTimeRenderOption="FORMATTED_STRING",
         )
-        .execute()
+        .execute(num_retries=5)
     )
     return response.get("values", [])
 

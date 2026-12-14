@@ -32,6 +32,6 @@ def fetch_sheet_values(
             spreadsheetId=settings.google_sheets_spreadsheet_id,
             range=target_range,
         )
-        .execute()
+        .execute(num_retries=5)
     )
     return response.get("values", [])
